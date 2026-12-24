@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="sv"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Körjournal för företagsbil</title>
+<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png"><meta name="theme-color" content="#00569d"><meta name="apple-mobile-web-app-title" content="Körjournal">
+<style>
+@font-face{font-family:Overpass;src:url(overpass.woff2) format("woff2");font-weight:100 900;font-display:swap}
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0c1a26);--ink:light-dark(#10202d,#eef4f8);--mut:light-dark(#4c5c69,#aebdc8);--line:light-dark(#cbd5dc,#33475a);--field:light-dark(#fff,#14283a);--sign:#00569d;--yel:#ffcd00;--red:light-dark(#b3261e,#ff9d94)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Overpass,Arial,sans-serif;overflow-x:clip}
+main{max-width:520px;margin:auto;padding:24px 16px}
+h1{font-size:clamp(32px,4.5vw,48px);line-height:1.05;margin:0 0 16px;text-wrap:balance}h2{font-size:22px;line-height:1.2;margin:28px 0 8px}p{margin:0 0 12px;max-width:65ch}
+#app{border:1px solid var(--line);border-radius:28px;overflow:hidden;align-self:start;background:var(--bg)}
+.sign{background:var(--sign);color:#fff;padding:20px}
+.plate{border:3px solid #fff;border-radius:12px;padding:14px 16px;margin:12px 0 16px}
+.plate div{display:flex;justify-content:space-between;gap:12px;font-size:21px;font-weight:800;line-height:1.25;padding:5px 0}.plate span{flex:none;font-weight:600}
+.pad{padding:20px}
+button{font:600 16px/1.2 Overpass,Arial,sans-serif;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--field);color:var(--ink);padding:10px 16px;cursor:pointer}
+button.go{width:100%;min-height:64px;font-size:21px;font-weight:800;background:var(--yel);color:#10202d;border:0}
+button:disabled{opacity:.7}:focus-visible{outline:3px solid var(--yel);outline-offset:2px;box-shadow:0 0 0 2px #10202d}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+label{display:block;font-weight:600;font-size:15px;margin-top:14px}
+input,select{display:block;width:100%;min-height:46px;margin-top:4px;font:16px Overpass,Arial,sans-serif;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--field);color:var(--ink)}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.err{color:var(--red);font-weight:600;margin:14px 0 0}.mut{color:var(--mut);font-size:14px}
+.trip{display:block;width:100%;text-align:left;border:0;border-top:1px solid var(--line);border-radius:0;padding:14px 0;background:none;font-weight:400;line-height:1.4}
+.trip b{display:flex;justify-content:space-between;gap:10px}.trip b span+span{flex:none}.trip i{font-style:normal;color:var(--mut);display:block;font-size:14px}
+.gap{color:var(--red);font-size:14px;font-weight:600;padding:8px 0;border-top:1px solid var(--line)}
+.bar{height:12px;border-radius:6px;background:var(--line);overflow:hidden;margin:4px 0 12px}.bar div{height:100%;background:var(--yel)}
+.lim{display:flex;justify-content:space-between;gap:8px;font-size:15px}
+ul,ol{padding-left:22px;margin:0 0 12px;max-width:65ch}li{margin:5px 0}a{color:light-dark(#00569d,#8cc8ff)}
+@media(max-width:600px){main{padding:0 0 32px}#app{border:0;border-radius:0}}
+.void b{text-decoration:line-through}.note{background:var(--yel);color:#10202d;border-radius:10px;padding:12px 14px;margin:0 0 16px}
+</style></head><body><main>
+<section id="app" aria-label="Körjournal"></section>
+</main>
+<script>{
+const KEY='kj',app=document.getElementById('app');
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';'),nf=n=>Number(n).toLocaleString('sv-SE');
+const p2=n=>String(n).padStart(2,'0'),now=()=>{const d=new Date;return`${d.getFullYear()}-${p2(d.getMonth()+1)}-${p2(d.getDate())}T${p2(d.getHours())}:${p2(d.getMinutes())}`};
+let S={car:'',driver:'',jan:'',trips:[],fuel:[],cur:null,backup:null,since:0};
+try{S={...S,...JSON.parse(localStorage.getItem(KEY)||'{}')}}catch{}
+let edit=null,fuel=null,err='',busy='',msg='';
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S));return true}catch{return false}};
+const live=()=>S.trips.filter(t=>!t.void),sorted=()=>live().sort((a,b)=>a.o1-b.o1);
+const position=()=>new Promise((ok,no)=>navigator.geolocation?navigator.geolocation.getCurrentPosition(p=>ok({lat:p.coords.latitude,lon:p.coords.longitude,acc:Math.round(p.coords.accuracy)}),e=>no(Error(e.code===1?'Appen får inte läsa din plats. Tillåt plats för sidan i mobilens inställningar, eller skriv adressen själv.':'Mobilen hittade ingen GPS-position. Skriv adressen själv eller försök igen.')),{enableHighAccuracy:true,timeout:20000,maximumAge:0}):no(Error('Webbläsaren saknar GPS-stöd. Skriv adressen själv.')));
+async function lookup({lat,lon}){
+ const r=await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&accept-language=sv&lat=${lat}&lon=${lon}`,{signal:AbortSignal.timeout(10000)});
+ if(!r.ok)throw 0;const a=(await r.json()).address||{};
+ const s=[[a.road,a.house_number].filter(Boolean).join(' '),a.city||a.town||a.village||a.hamlet||a.municipality].filter(Boolean).join(', ');if(!s)throw 0;return s}
+// Misslyckas något lämnas adressen tom, aldrig en gissning. Positionen sparas så att adressen kan hämtas senare.
+async function locate(c,which){
+ const p=which==='a1'?'p1':'p2';busy=which;err='';draw();
+ try{c[p]||=await position();save();
+  try{c[which]=await lookup(c[p])}catch{throw Error('Positionen är sparad, men adressen kunde inte hämtas. Försök igen när du har täckning, eller skriv den själv.')}
+  if(c[p].acc>100)err=`Positionen är osäker (cirka ${c[p].acc} m). Kontrollera adressen.`}
+ catch(e){c[which]||='';err=e.message}
+ busy='';save();draw()}
+async function mark(which){
+ if(busy)return;const c=which==='a1'?{t1:now(),o1:sorted().at(-1)?.o2??'',kind:'Tjänst'}:S.cur;
+ if(which==='a2')c.t2=now();
+ c[which]='';S.cur=c;msg='';save();await locate(c,which)}
+const again=(c,k,n)=>c[k]?'':`<div class="row"><button data-act="retry" data-w="${k}">Hämta ${n} igen</button></div>`;
+const F=(k,l,v,type='text',x='')=>`<label for="f-${k}">${l}<input id="f-${k}" data-k="${k}" type="${type}" value="${esc(v)}" ${x}></label>`;
+const form=t=>`<div>${F('a1','Startadress',t.a1)}${t===S.cur?again(t,'a1','startadress'):''}<div class="two">${F('t1','Starttid',t.t1,'datetime-local')}${F('o1','Mätare vid start (km)',t.o1,'number','inputmode="numeric" min="0"')}</div>
+${F('a2','Slutadress',t.a2)}${t===S.cur?again(t,'a2','slutadress'):''}<div class="two">${F('t2','Sluttid',t.t2,'datetime-local')}${F('o2','Mätare vid stopp (km)',t.o2,'number','inputmode="numeric" min="0"')}</div>
+<label for="f-kind">Typ av resa<select id="f-kind" data-k="kind">${['Tjänst','Privat'].map(k=>`<option${t.kind===k?' selected':''}>${k}</option>`).join('')}</select></label>
+${t.kind==='Privat'?'':F('why','Ärende',t.why,'text','placeholder="Till exempel kundmöte"')+F('who','Besökt företag, plats eller person',t.who)}</div>`;
+function check(t){
+ for(const[k,l]of[['a1','startadress'],['t1','starttid'],['o1','mätare vid start'],['a2','slutadress'],['t2','sluttid'],['o2','mätare vid stopp'],...(t.kind==='Tjänst'?[['why','ärende'],['who','vem eller vad du besökte']]:[])])if(!String(t[k]??'').trim())return`Fyll i ${l}.`;
+ if(+t.o2<+t.o1)return'Mätaren vid stopp är lägre än vid start.';
+ if(t.t2<t.t1)return'Sluttiden är före starttiden.';
+ const o=live().find(x=>x.id!==t.id&&+t.o1<x.o2&&+t.o2>x.o1);
+ return o?`Mätarställningen krockar med resan ${o.t1.slice(0,10)}.`:''}
+const plate=c=>`<div class="plate"><div>${busy==='a1'?'Hämtar adress…':esc(c.a1||'Adress saknas')}<span>${esc(c.t1.slice(11))}</span></div>${c.t2?`<div>${busy==='a2'?'Hämtar adress…':esc(c.a2||'Adress saknas')}<span>${esc(c.t2.slice(11))}</span></div>`:''}</div>`;
+function list(){const s=sorted();return s.map((t,i)=>{const g=i?t.o1-s[i-1].o2:0;
+ return`<button class="trip" data-act="edit" data-id="${esc(t.id)}"><b><span>${esc(t.a1)} – ${esc(t.a2)}</span><span>${nf(t.o2-t.o1)} km</span></b><i>${esc(t.t1.replace('T',' '))}–${esc(t.t2.slice(11))} · ${esc(t.kind)}${t.why?' · '+esc(t.why):''}${t.log.length?' · rättad':''}</i></button>${g>0?`<div class="gap">${nf(g)} km saknas före resan ovan. Lägg till den.</div>`:''}`}).reverse().join('')+S.trips.filter(t=>t.void).map(t=>`<div class="trip void"><b><span>${esc(t.a1)} – ${esc(t.a2)}</span></b><i>${esc(t.t1.replace('T',' '))} · Makulerad: ${esc(t.void)}</i></div>`).join('')||'<p class="mut">Inga resor än.</p>'}
+function draw(){
+ const c=S.cur;let h;
+ if(edit)h=`<div class="sign"><b>${edit.id?'Rätta resa':'Lägg till resa'}</b></div><div class="pad">${form(edit)}${edit.log.length?`<h2>Tidigare värden</h2>${edit.log.map(l=>`<p class="mut">${esc(l)}</p>`).join('')}`:''}<p class="err" role="alert">${esc(err)}</p><div class="row"><button class="go" data-act="saveEdit">Spara</button><button data-act="cancel">Avbryt</button></div>${edit.id?`<h2>Makulera resan</h2><p class="mut">Resan räknas inte längre, men står kvar i journalen med orsaken.</p>${F("reason","Orsak",edit.reason)}<div class="row"><button data-act="void">Makulera</button></div>`:""}</div>`;
+ else if(fuel)h=`<div class="sign"><b>Tankning eller laddning</b></div><div class="pad">${F('t','Tid',fuel.t,'datetime-local')}${F('o','Mätarställning (km)',fuel.o,'number','inputmode="numeric" min="0"')}<div class="two">${F('q','Mängd (liter eller kWh)',fuel.q,'number','inputmode="decimal" min="0" step="any"')}${F('kr','Kostnad (kr)',fuel.kr,'number','inputmode="decimal" min="0" step="any"')}</div><p class="err" role="alert">${esc(err)}</p><div class="row"><button class="go" data-act="saveFuel">Spara</button><button data-act="cancel">Avbryt</button></div></div>`;
+ else if(c)h=`<div class="sign"><b>${c.t2?'Resan är klar':'Resa pågår'}</b>${plate(c)}${c.t2?'':`<button class="go" data-act="stop" ${busy?'disabled':''}>Stoppa resa</button>`}</div><div class="pad">${busy?'<p role="status">Hämtar adress från positionen…</p>':c.t2?form(c):F('a1','Startadress',c.a1)+again(c,'a1','startadress')+F('o1','Mätare vid start (km)',c.o1,'number','inputmode="numeric" min="0"')}<p class="err" role="alert">${esc(err)}</p>${busy?'':`<div class="row">${c.t2?'<button class="go" data-act="saveCur">Spara resa</button>':''}<button data-act="drop">${c.sure?'Ja, släng resan':'Släng resan'}</button></div>`}</div>`;
+ else{const y=(sorted().at(-1)?.t1||now()).slice(0,4),ts=live().filter(t=>t.t1.startsWith(y)),pr=ts.filter(t=>t.kind==='Privat'),km=a=>a.reduce((s,t)=>s+t.o2-t.o1,0),pk=km(pr)/10,l=sorted().at(-1);
+ h=`<div class="sign"><b>${esc(S.car||'Ange bilen nedan')}</b><div class="plate"><div>Mätarställning<span>${l?nf(l.o2)+' km':'–'}</span></div><div>Tjänst ${y}<span>${nf(km(ts.filter(t=>t.kind==='Tjänst')))} km</span></div></div><button class="go" data-act="start">Starta resa</button></div>
+<div class="pad">${S.since>=5?`<p class="note">${S.since} ändringar är inte säkerhetskopierade. Allt finns bara i den här mobilen.</p>`:''}${msg?`<p role="status"><b>${esc(msg)}</b></p>`:''}
+<div class="lim"><b>Privata resor ${y}</b><span>${pr.length} av högst 10</span></div><div class="bar"><div style="width:${Math.min(100,pr.length*10)}%"></div></div>
+<div class="lim"><b>Privat sträcka</b><span>${nf(pk)} av högst 100 mil</span></div><div class="bar"><div style="width:${Math.min(100,pk)}%"></div></div>
+<p class="mut">Båda gränserna gäller för att privat körning ska räknas som ringa. Varje privat resa räknas här som ett tillfälle.</p>
+<h2>Resor</h2>${list()}<div class="row"><button data-act="add">Lägg till resa</button><button data-act="csv">Ladda ner som CSV</button></div><h2>Tankning och laddning</h2>${S.fuel.map(f=>`<p>${esc(f.t.replace("T"," "))} · ${nf(f.o)} km · ${nf(f.q)} l/kWh · ${nf(f.kr)} kr</p>`).reverse().join("")||`<p class="mut">Inget noterat än.</p>`}<div class="row"><button data-act="addFuel">Lägg till tankning</button></div><h2>Säkerhetskopia</h2><p class="mut">${S.backup?"Senast "+esc(S.backup.replace("T"," ")):"Ingen kopia gjord än"}. Spara filen utanför mobilen.</p><div class="row"><button data-act="backup">Ladda ner kopia</button><button data-act="restore">Återställ från fil</button></div>
+<h2>Bilen</h2><div class="two">${F('car','Registreringsnummer',S.car)}${F('driver','Förare',S.driver)}</div>${F('jan','Mätare 1 januari (km)',S.jan,'number','inputmode="numeric" min="0"')}<p class="mut" style="margin-top:20px">Vid start och stopp skickas positionen till OpenStreetMap för att bli en adress. Adresser © <a href="https://www.openstreetmap.org/copyright">OpenStreetMaps bidragsgivare</a>.</p></div>`}
+ app.innerHTML=h}
+app.addEventListener('input',e=>{const k=e.target.dataset.k;if(!k)return;(edit||fuel||S.cur||S)[k]=e.target.value;save()});
+app.addEventListener('change',e=>{if(e.target.dataset.k==='kind')draw()});
+const num=v=>String(v??'').trim()===''?'':+v;
+const clean=t=>({...t,o1:num(t.o1),o2:num(t.o2),why:t.kind==='Privat'?'':t.why,who:t.kind==='Privat'?'':t.who,log:t.log||[]});
+const names={a1:'Startadress',a2:'Slutadress',t1:'Starttid',t2:'Sluttid',o1:'Mätare vid start',o2:'Mätare vid stopp',kind:'Typ',why:'Ärende',who:'Besökt'};
+function put(t){const i=S.trips.findIndex(x=>x.id===t.id);if(i<0)S.trips.push(t);else S.trips[i]=t;S.since++;msg='Resan är sparad.'}
+function dl(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000)}
+const act={start:()=>mark('a1'),stop:()=>mark('a2'),
+ drop(){if(S.cur.sure)S.cur=null;else S.cur.sure=true;err=''},
+ saveCur(){const t=clean({...S.cur,id:Date.now()});delete t.sure;err=check(t);if(!err){put(t);S.cur=null}},
+ retry(b){return locate(S.cur,b.dataset.w)},
+ void(){if(!edit.reason?.trim()){err='Skriv en orsak till makuleringen.';return}S.trips.find(t=>t.id===edit.id).void=`${edit.reason.trim()} (${now().replace('T',' ')})`;S.since++;edit=null;err='';msg='Resan är makulerad.'},
+ addFuel(){fuel={t:now(),o:sorted().at(-1)?.o2??'',q:'',kr:''};err=''},
+ saveFuel(){if(Object.values(fuel).some(v=>!String(v).trim())){err='Fyll i alla fält.';return}S.fuel.push({t:fuel.t,o:+fuel.o,q:+fuel.q,kr:+fuel.kr});S.since++;fuel=null;err='';msg='Tankningen är sparad.'},
+ backup(){S.backup=now();S.since=0;dl(`korjournal-${now().slice(0,10)}.json`,JSON.stringify({app:'korjournal',v:1,data:S},null,1),'application/json');msg='Kopian är skapad. Kontrollera att filen sparades.'},
+ restore(){file.value='';file.click()},
+ add(){edit={t1:now(),t2:now(),o1:'',o2:'',kind:'Tjänst',log:[]};err=''},
+ edit(b){edit=structuredClone(S.trips.find(t=>String(t.id)===b.dataset.id));err=''},
+ cancel(){edit=fuel=null;err=''},
+ saveEdit(){const old=S.trips.find(t=>t.id===edit.id),t=clean(edit);delete t.reason;err=check(t);if(err)return;
+  if(old)for(const k in names)if(String(old[k]??'')!==String(t[k]??''))t.log.push(`${now().replace('T',' ')} ${names[k]}: ${old[k]||'tomt'} ändrades till ${t[k]||'tomt'}`);
+  t.id??=Date.now();put(t);edit=null},
+ csv(){const q=v=>{v=String(v??'');if(/^[=+\-@]/.test(v))v="'"+v;return'"'+v.replace(/"/g,'""')+'"'};
+  const rows=[['Registreringsnummer',S.car],['Förare',S.driver],['Mätare 1 januari',S.jan],[],['Start','Startadress','Mätare start','Stopp','Slutadress','Mätare stopp','Km','Typ','Ärende','Besökt','Rättelser','Makulerad'],...[...S.trips].sort((a,b)=>a.o1-b.o1).map(t=>[t.t1.replace('T',' '),t.a1,t.o1,t.t2.replace('T',' '),t.a2,t.o2,t.o2-t.o1,t.kind,t.why,t.who,t.log.join(' | '),t.void||'']),[],['Tankning och laddning'],['Tid','Mätare','Liter/kWh','Kronor'],...S.fuel.map(f=>[f.t.replace('T',' '),f.o,String(f.q).replace('.',','),String(f.kr).replace('.',',')])];
+  dl(`korjournal-${now().slice(0,10)}.csv`,'\ufeff'+rows.map(r=>r.map(q).join(';')).join('\r\n'),'text/csv');msg='Filen är skapad.'}};
+const file=Object.assign(document.createElement('input'),{type:'file',accept:'.json,application/json',id:'restore-file',hidden:true});document.body.append(file);
+const str=v=>v==null||typeof v==='string'||Number.isFinite(v);
+file.addEventListener('change',async()=>{try{const j=JSON.parse(await file.files[0].text()),d=j.data;
+ if(j.app!=='korjournal'||!Array.isArray(d?.trips)||!Array.isArray(d.fuel)||!d.trips.every(t=>typeof t.t1==='string'&&typeof t.t2==='string'&&Number.isFinite(t.o1)&&Number.isFinite(t.o2)&&Array.isArray(t.log)&&['a1','a2','why','who','kind'].every(k=>str(t[k])))||!d.fuel.every(f=>typeof f.t==='string'&&[f.o,f.q,f.kr].every(Number.isFinite)))throw 0;
+ if(S.trips.length+S.fuel.length&&!confirm(`Byta ut journalen i mobilen (${S.trips.length} resor) mot kopian (${d.trips.length} resor)?`))return;
+ S={...S,...d,since:0};msg=save()?'Journalen är återställd.':'Kunde inte spara i webbläsaren.'}catch{msg='Filen är inte en giltig säkerhetskopia.'}draw()});
+app.addEventListener('click',async e=>{const b=e.target.closest('[data-act]');if(!b)return;const a=b.dataset.act;msg='';
+ const r=act[a](b);if(['start','stop','retry'].includes(a))return;await r;if(!save())err=msg='Kunde inte spara i webbläsaren.';draw();if(/edit|add|save|cancel/i.test(a)&&!err)app.scrollIntoView()});
+if(S.cur){if(!S.cur.t2&&S.cur.a1===undefined)S.cur.a1='';if(S.cur.t2&&S.cur.a2===undefined)S.cur.a2=''}
+draw();navigator.storage?.persist?.();if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{})}</script></body></html>
