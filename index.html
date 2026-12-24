@@ -56,14 +56,28 @@ async function locate(c,which){
   if(c[p].acc>100)err=`Positionen är osäker (cirka ${c[p].acc} m). Kontrollera adressen.`}
  catch(e){c[which]||='';err=e.message}
  busy='';save();draw()}
+// Alla siffror utom de tre sista. Glöms resten blir talet lägre än starten, så det kan inte sparas av misstag.
+const prefix=o=>+o>=1000?String(Math.floor(+o/1000)):'';
+// Fågelvägen mellan positionerna i km, eller null om någon saknas.
+function crow({p1,p2}){if(!p1||!p2)return null;const r=Math.PI/180,h=Math.sin((p2.lat-p1.lat)*r/2)**2+Math.cos(p1.lat*r)*Math.cos(p2.lat*r)*Math.sin((p2.lon-p1.lon)*r/2)**2;return 12742*Math.asin(Math.sqrt(h))}
+// Varnar bara, stoppar inte: omvägar och resor tur och retur är tillåtna.
+function odd(t){const km=t.o2-t.o1,d=crow(t),h=(new Date(t.t2)-new Date(t.t1))/36e5;
+ if(d!==null){const slack=1+((t.p1.acc||0)+(t.p2.acc||0))/1000;
+  if(km<d*.95-slack)return`${nf(km)} km är kortare än fågelvägen mellan start och stopp, cirka ${nf(Math.round(d))} km.`;
+  if(d>=2&&km>d*3+20)return`${nf(km)} km är långt jämfört med fågelvägen mellan start och stopp, cirka ${nf(Math.round(d))} km.`}
+ if(km>130*h+5)return`${nf(km)} km är långt för en resa på ${nf(Math.round(h*60))} minuter.`;
+ return''}
+const kmKey=t=>`${+t.o1}-${+t.o2}`;
+// Första försöket visar varningen, nästa sparar om siffrorna är desamma.
+function doubt(form,t){const w=odd(t);if(!w||form.ok===kmKey(t))return'';form.ok=kmKey(t);return w+' Kontrollera mätaren och tiderna, eller tryck på Spara ändå.'}
 async function mark(which){
  if(busy)return;const c=which==='a1'?{t1:now(),o1:sorted().at(-1)?.o2??'',kind:'Tjänst'}:S.cur;
- if(which==='a2')c.t2=now();
+ if(which==='a2'){c.t2=now();c.o2=prefix(c.o1)}
  c[which]='';S.cur=c;msg='';save();await locate(c,which)}
 const again=(c,k,n)=>c[k]?'':`<div class="row"><button data-act="retry" data-w="${k}">Hämta ${n} igen</button></div>`;
 const F=(k,l,v,type='text',x='')=>`<label for="f-${k}">${l}<input id="f-${k}" data-k="${k}" type="${type}" value="${esc(v)}" ${x}></label>`;
 const form=t=>`<div>${F('a1','Startadress',t.a1)}${t===S.cur?again(t,'a1','startadress'):''}<div class="two">${F('t1','Starttid',t.t1,'datetime-local')}${F('o1','Mätare vid start (km)',t.o1,'number','inputmode="numeric" min="0"')}</div>
-${F('a2','Slutadress',t.a2)}${t===S.cur?again(t,'a2','slutadress'):''}<div class="two">${F('t2','Sluttid',t.t2,'datetime-local')}${F('o2','Mätare vid stopp (km)',t.o2,'number','inputmode="numeric" min="0"')}</div>
+${F('a2','Slutadress',t.a2)}${t===S.cur?again(t,'a2','slutadress'):''}<div class="two">${F('t2','Sluttid',t.t2,'datetime-local')}${F('o2','Mätare vid stopp (km)',t.o2,'number','inputmode="numeric" min="0"')}</div>${t===S.cur&&prefix(t.o1)?'<p class="mut" style="margin-top:6px">De första siffrorna vid stopp är ifyllda. Skriv de tre sista.</p>':''}
 <label for="f-kind">Typ av resa<select id="f-kind" data-k="kind">${['Tjänst','Privat'].map(k=>`<option${t.kind===k?' selected':''}>${k}</option>`).join('')}</select></label>
 ${t.kind==='Privat'?'':F('why','Ärende',t.why,'text','placeholder="Till exempel kundmöte"')+F('who','Besökt företag, plats eller person',t.who)}</div>`;
 function check(t){
@@ -77,9 +91,9 @@ function list(){const s=sorted();return s.map((t,i)=>{const g=i?t.o1-s[i-1].o2:0
  return`<button class="trip" data-act="edit" data-id="${esc(t.id)}"><b><span>${esc(t.a1)} – ${esc(t.a2)}</span><span>${nf(t.o2-t.o1)} km</span></b><i>${esc(t.t1.replace('T',' '))}–${esc(t.t2.slice(11))} · ${esc(t.kind)}${t.why?' · '+esc(t.why):''}${t.log.length?' · rättad':''}</i></button>${g>0?`<div class="gap">${nf(g)} km saknas före resan ovan. Lägg till den.</div>`:''}`}).reverse().join('')+S.trips.filter(t=>t.void).map(t=>`<div class="trip void"><b><span>${esc(t.a1)} – ${esc(t.a2)}</span></b><i>${esc(t.t1.replace('T',' '))} · Makulerad: ${esc(t.void)}</i></div>`).join('')||'<p class="mut">Inga resor än.</p>'}
 function draw(){
  const c=S.cur;let h;
- if(edit)h=`<div class="sign"><b>${edit.id?'Rätta resa':'Lägg till resa'}</b></div><div class="pad">${form(edit)}${edit.log.length?`<h2>Tidigare värden</h2>${edit.log.map(l=>`<p class="mut">${esc(l)}</p>`).join('')}`:''}<p class="err" role="alert">${esc(err)}</p><div class="row"><button class="go" data-act="saveEdit">Spara</button><button data-act="cancel">Avbryt</button></div>${edit.id?`<h2>Makulera resan</h2><p class="mut">Resan räknas inte längre, men står kvar i journalen med orsaken.</p>${F("reason","Orsak",edit.reason)}<div class="row"><button data-act="void">Makulera</button></div>`:""}</div>`;
+ if(edit)h=`<div class="sign"><b>${edit.id?'Rätta resa':'Lägg till resa'}</b></div><div class="pad">${form(edit)}${edit.log.length?`<h2>Tidigare värden</h2>${edit.log.map(l=>`<p class="mut">${esc(l)}</p>`).join('')}`:''}<p class="err" role="alert">${esc(err)}</p><div class="row"><button class="go" data-act="saveEdit">${edit.ok===kmKey(edit)?"Spara ändå":"Spara"}</button><button data-act="cancel">Avbryt</button></div>${edit.id?`<h2>Makulera resan</h2><p class="mut">Resan räknas inte längre, men står kvar i journalen med orsaken.</p>${F("reason","Orsak",edit.reason)}<div class="row"><button data-act="void">Makulera</button></div>`:""}</div>`;
  else if(fuel)h=`<div class="sign"><b>Tankning eller laddning</b></div><div class="pad">${F('t','Tid',fuel.t,'datetime-local')}${F('o','Mätarställning (km)',fuel.o,'number','inputmode="numeric" min="0"')}<div class="two">${F('q','Mängd (liter eller kWh)',fuel.q,'number','inputmode="decimal" min="0" step="any"')}${F('kr','Kostnad (kr)',fuel.kr,'number','inputmode="decimal" min="0" step="any"')}</div><p class="err" role="alert">${esc(err)}</p><div class="row"><button class="go" data-act="saveFuel">Spara</button><button data-act="cancel">Avbryt</button></div></div>`;
- else if(c)h=`<div class="sign"><b>${c.t2?'Resan är klar':'Resa pågår'}</b>${plate(c)}${c.t2?'':`<button class="go" data-act="stop" ${busy?'disabled':''}>Stoppa resa</button>`}</div><div class="pad">${busy?'<p role="status">Hämtar adress från positionen…</p>':c.t2?form(c):F('a1','Startadress',c.a1)+again(c,'a1','startadress')+F('o1','Mätare vid start (km)',c.o1,'number','inputmode="numeric" min="0"')}<p class="err" role="alert">${esc(err)}</p>${busy?'':`<div class="row">${c.t2?'<button class="go" data-act="saveCur">Spara resa</button>':''}<button data-act="drop">${c.sure?'Ja, släng resan':'Släng resan'}</button></div>`}</div>`;
+ else if(c)h=`<div class="sign"><b>${c.t2?'Resan är klar':'Resa pågår'}</b>${plate(c)}${c.t2?'':`<button class="go" data-act="stop" ${busy?'disabled':''}>Stoppa resa</button>`}</div><div class="pad">${busy?'<p role="status">Hämtar adress från positionen…</p>':c.t2?form(c):F('a1','Startadress',c.a1)+again(c,'a1','startadress')+F('o1','Mätare vid start (km)',c.o1,'number','inputmode="numeric" min="0"')}<p class="err" role="alert">${esc(err)}</p>${busy?'':`<div class="row">${c.t2?'<button class="go" data-act="saveCur">'+(c.ok===kmKey(c)?'Spara ändå':'Spara resa')+'</button>':''}<button data-act="drop">${c.sure?'Ja, släng resan':'Släng resan'}</button></div>`}</div>`;
  else{const y=(sorted().at(-1)?.t1||now()).slice(0,4),ts=live().filter(t=>t.t1.startsWith(y)),pr=ts.filter(t=>t.kind==='Privat'),km=a=>a.reduce((s,t)=>s+t.o2-t.o1,0),pk=km(pr)/10,l=sorted().at(-1);
  h=`<div class="sign"><b>${esc(S.car||'Ange bilen nedan')}</b><div class="plate"><div>Mätarställning<span>${l?nf(l.o2)+' km':'–'}</span></div><div>Tjänst ${y}<span>${nf(km(ts.filter(t=>t.kind==='Tjänst')))} km</span></div></div><button class="go" data-act="start">Starta resa</button></div>
 <div class="pad">${S.since>=5?`<p class="note">${S.since} ändringar är inte säkerhetskopierade. Allt finns bara i den här mobilen.</p>`:''}${msg?`<p role="status"><b>${esc(msg)}</b></p>`:''}
@@ -98,7 +112,7 @@ function put(t){const i=S.trips.findIndex(x=>x.id===t.id);if(i<0)S.trips.push(t)
 function dl(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000)}
 const act={start:()=>mark('a1'),stop:()=>mark('a2'),
  drop(){if(S.cur.sure)S.cur=null;else S.cur.sure=true;err=''},
- saveCur(){const t=clean({...S.cur,id:Date.now()});delete t.sure;err=check(t);if(!err){put(t);S.cur=null}},
+ saveCur(){const t=clean({...S.cur,id:Date.now()});delete t.sure;delete t.ok;err=check(t)||doubt(S.cur,t);if(!err){put(t);S.cur=null}},
  retry(b){return locate(S.cur,b.dataset.w)},
  void(){if(!edit.reason?.trim()){err='Skriv en orsak till makuleringen.';return}S.trips.find(t=>t.id===edit.id).void=`${edit.reason.trim()} (${now().replace('T',' ')})`;S.since++;edit=null;err='';msg='Resan är makulerad.'},
  addFuel(){fuel={t:now(),o:sorted().at(-1)?.o2??'',q:'',kr:''};err=''},
@@ -108,7 +122,7 @@ const act={start:()=>mark('a1'),stop:()=>mark('a2'),
  add(){edit={t1:now(),t2:now(),o1:'',o2:'',kind:'Tjänst',log:[]};err=''},
  edit(b){edit=structuredClone(S.trips.find(t=>String(t.id)===b.dataset.id));err=''},
  cancel(){edit=fuel=null;err=''},
- saveEdit(){const old=S.trips.find(t=>t.id===edit.id),t=clean(edit);delete t.reason;err=check(t);if(err)return;
+ saveEdit(){const old=S.trips.find(t=>t.id===edit.id),t=clean(edit);delete t.reason;delete t.ok;err=check(t)||doubt(edit,t);if(err)return;
   if(old)for(const k in names)if(String(old[k]??'')!==String(t[k]??''))t.log.push(`${now().replace('T',' ')} ${names[k]}: ${old[k]||'tomt'} ändrades till ${t[k]||'tomt'}`);
   t.id??=Date.now();put(t);edit=null},
  csv(){const q=v=>{v=String(v??'');if(/^[=+\-@]/.test(v))v="'"+v;return'"'+v.replace(/"/g,'""')+'"'};
