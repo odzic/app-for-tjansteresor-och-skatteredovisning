@@ -52,11 +52,13 @@ async function lookup({lat,lon}){
 const dist=(a,b)=>crow({p1:a,p2:b})*1000,label=p=>`${p.name}, ${p.addr}`;
 // Sparade platser vid positionen, närmast först. Osäker GPS vidgar sökningen, men då ges bara förslag.
 const near=q=>q?S.places.map(p=>[p,dist(q,p)]).filter(([p,d])=>d<=p.r+(q.acc>100?q.acc:0)).sort((a,b)=>a[1]-b[1]).map(x=>x[0]):[];
-function usePlace(c,w,p){const old=S.places.find(x=>x.id===c.pl2);c[w]=label(p);c[w==='a1'?'pl1':'pl2']=p.id;
- if(w==='a2'){c.kind='Tjänst';if(!c.who||c.who===old?.name)c.who=p.role==='home'?'':p.name}}
+function usePlace(c,w,p){c[w]=label(p);c[w==='a1'?'pl1':'pl2']=p.id;
+ if(w==='a2'){c.kind='Tjänst';if(!c.who||c.who===c.auto){
+  // På hemvägen gäller besöket i resan innan, om den slutade där den här började.
+  const l=sorted().at(-1);c.who=c.auto=p.role!=='home'?p.name:l&&l.kind==='Tjänst'&&l.a2===c.a1?l.who:''}}}
 // Ärenden från tidigare tjänsteresor till samma ställe, senaste först.
 function reasons(c){const p=S.places.find(x=>x.id===c.pl2),here=t=>p?t.a2===label(p)||t.p2&&dist(t.p2,p)<=p.r:c.p2&&t.p2&&dist(t.p2,c.p2)<=150;
- return[...new Set(live().filter(t=>t.why&&here(t)).sort((a,b)=>a.t1<b.t1?1:-1).map(t=>t.why))].slice(0,4)}
+ return[...new Set([...(p?.role==='home'?['Återresa']:[]),...live().filter(t=>t.why&&here(t)).sort((a,b)=>a.t1<b.t1?1:-1).map(t=>t.why)])].slice(0,4)}
 // Ett namnlöst ställe där minst två resor har slutat.
 function frequent(){const q=live().filter(t=>t.p2&&t.p2.acc<=100&&t.a2&&!near(t.p2).length&&!S.skip.some(s=>dist(s,t.p2)<=150));
  for(const t of q.reverse()){const n=q.filter(x=>dist(x.p2,t.p2)<=150).length;if(n>1)return{t,n}}return null}
@@ -130,7 +132,7 @@ function put(t){const i=S.trips.findIndex(x=>x.id===t.id);if(i<0)S.trips.push(t)
 function dl(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000)}
 const act={start:()=>mark('a1'),stop:()=>mark('a2'),
  drop(){if(S.cur.sure)S.cur=null;else S.cur.sure=true;err=''},
- saveCur(){const t=clean({...S.cur,id:Date.now()});delete t.sure;delete t.ok;delete t.pl1;delete t.pl2;err=check(t)||doubt(S.cur,t);if(!err){put(t);S.cur=null}},
+ saveCur(){const t=clean({...S.cur,id:Date.now()});delete t.sure;delete t.ok;delete t.auto;delete t.pl1;delete t.pl2;err=check(t)||doubt(S.cur,t);if(!err){put(t);S.cur=null}},
  retry(b){return locate(S.cur,b.dataset.w)},
  void(){if(!edit.reason?.trim()){err='Skriv en orsak till makuleringen.';return}S.trips.find(t=>t.id===edit.id).void=`${edit.reason.trim()} (${now().replace('T',' ')})`;S.since++;edit=null;err='';msg='Resan är makulerad.'},
  addFuel(){fuel={t:now(),o:sorted().at(-1)?.o2??'',q:'',kr:''};err=''},
